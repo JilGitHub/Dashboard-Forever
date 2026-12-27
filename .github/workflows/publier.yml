@@ -1,14 +1,24 @@
-# Publie une version rangée dans la branche « a-publier ».
+# Range en brouillons les versions déposées dans la branche « a-publier », puis publie celle qu'on demande.
+# Un brouillon n'est visible que par ceux qui peuvent écrire dans ce dépôt.
 # Ne part jamais tout seul : seulement avec le bouton « Run workflow » de l'onglet Actions.
 name: Publier une version
 
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: "Numéro à publier (ex. 1.0.083), ou « suivante », ou « derniere »"
+      quoi:
+        description: "Que faire ?"
+        type: choice
         required: true
-        default: suivante
+        default: Publier la dernière
+        options:
+          - Publier la dernière
+          - Publier la suivante
+          - Ranger en brouillons, sans rien publier
+      numero:
+        description: "Ou un numéro précis, comme 1.0.090 (sinon, laisse vide)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -18,38 +28,13 @@ concurrency: publier
 jobs:
   publier:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: a-publier
-      - name: Publier
+      - name: Ranger et publier
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          DEMANDE: ${{ inputs.version }}
-        run: |
-          set -euo pipefail
-          publiees=$(gh api "repos/$GH_REPO/releases" --paginate --jq '.[] | select(.draft | not) | .tag_name' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V || true)
-          haute=$(echo "$publiees" | tail -n 1)
-          pretes=$(ls -d v*/ | tr -d / | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V)
-          case "$DEMANDE" in
-            suivante)
-              tag=""
-              for v in $pretes; do
-                if [ "$v" != "$haute" ] && [ "$(printf '%s\n%s\n' "$haute" "$v" | sort -V | tail -n 1)" = "$v" ]; then tag=$v; break; fi
-              done
-              [ -n "$tag" ] || { echo "::error::Tout est déjà publié, jusqu'à $haute."; exit 1; } ;;
-            derniere|dernière) tag=$(echo "$pretes" | tail -n 1) ;;
-            *) tag="v${DEMANDE#v}" ;;
-          esac
-          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Écris un numéro comme 1.0.083, ou « suivante », ou « derniere »."; exit 1; }
-          zip="$tag/DashboardForever-$tag.zip"
-          [ -f "$zip" ] && [ -f "$tag/notes.md" ] || { echo "::error::La version $tag n'est pas dans la branche a-publier."; exit 1; }
-          if echo "$publiees" | grep -qxF "$tag"; then echo "::error::La version $tag est déjà publiée."; exit 1; fi
-          unzip -tq "$zip"
-          # Une version plus ancienne que la dernière publiée ne prend pas sa place.
-          latest=true
-          [ "$(printf '%s\n%s\n' "$haute" "$tag" | sort -V | tail -n 1)" = "$tag" ] || latest=false
-          gh release create "$tag" "$zip" --title "$tag" --notes-file "$tag/notes.md" --target main --latest="$latest"
-          echo "Version $tag publiée." >> "$GITHUB_STEP_SUMMARY"
+          QUOI: ${{ inputs.quoi }}
+          NUMERO: ${{ inputs.numero }}
+        run: bash outils/publier.sh
