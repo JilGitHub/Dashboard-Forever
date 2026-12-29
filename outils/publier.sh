@@ -12,6 +12,17 @@ tout=$(lire)
 haute=$(echo "$tout" | awk -F'\t' '$2=="false"{print $1}' | sort -V | tail -n 1)
 plus_haut() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]; }
 
+# GitHub refuse trop de demandes à la suite : une pause entre deux versions, et trois essais. Un essai raté ne laisse pas de brouillon en double.
+ranger() {
+  local n
+  for n in 1 2 3; do
+    if gh release create "$1" "$2" --draft --title "$1" --notes-file "$3" --target main > /dev/null; then sleep "${SOUFFLE:-3}"; return 0; fi
+    [ "$n" = 3 ] || { echo "GitHub ne répond pas pour $1, nouvel essai dans un moment."; sleep "${REPRISE:-60}"; }
+    if lire | cut -f1 | grep -qxF "$1"; then return 0; fi
+  done
+  return 1
+}
+
 # 1. Les versions déposées deviennent des brouillons, puis la branche s'efface.
 sha=$(git ls-remote origin refs/heads/a-publier | cut -f1)
 if [ -n "$sha" ]; then
@@ -23,7 +34,7 @@ if [ -n "$sha" ]; then
     if ! plus_haut "$d" "$haute" && [ "$d" != "$NUMERO" ]; then continue; fi
     zip="depot/$d/DashboardForever-$d.zip"; [ -f "$zip" ] && [ -f "depot/$d/notes.md" ] || erreur "Il manque le zip ou les notes de $d."
     unzip -tq "$zip" > /dev/null || erreur "Le zip de $d est abîmé."
-    gh release create "$d" "$zip" --draft --title "$d" --notes-file "depot/$d/notes.md" --target main > /dev/null
+    ranger "$d" "$zip" "depot/$d/notes.md" || erreur "GitHub refuse $d pour le moment. Relance dans dix minutes : ce qui est déjà rangé est gardé."
     dit "Brouillon rangé : $d"
   done
   # GitHub met parfois quelques secondes à montrer ce qu'il vient de recevoir.
